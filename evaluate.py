@@ -54,41 +54,38 @@ def run_dqn_full(scenario: str, cfg: dict, checkpoint: str,
         "max_sim_time": max_sim_time,
         "reward": cfg["reward"],
     }
-    env = TrafficSignalEnv(sumocfg, config=env_cfg)
     agent = DQNAgent(state_dim=STATE_DIM, action_dim=2,
                      hidden_sizes=tuple(cfg["agent"]["hidden_sizes"]), seed=seed)
     agent.load(checkpoint)
     agent.epsilon = 0.0
 
-    state, _ = env.reset(seed=seed)
-    conn = env._traci.getConnection(env._label)
-
     wait_samples, queue_samples = [], []
-    co2_total = 0.0
-    fuel_total = 0.0
+    co2_total = fuel_total = 0.0
     emissions_ok = True
-    done = False
-    info = {}
 
-    # We step the env (which advances SUMO) and read emissions from the
-    # same connection between decisions. Arrivals are accumulated inside the
-    # env across every simulation sub-step (fixes throughput under-counting).
-    while not done:
-        action = agent.act(state, greedy=True)
-        state, _, terminated, truncated, info = env.step(action)
-        done = terminated or truncated
-        wait_samples.append(info["total_wait"])
-        queue_samples.append(info["total_queue"])
-        try:
-            if emissions_ok:
-                co2_total += sum(conn.lane.getCO2Emission(l) for l in INCOMING_LANES)
-                fuel_total += sum(conn.lane.getFuelConsumption(l) for l in INCOMING_LANES)
-        except Exception:  # noqa: BLE001 — connection may close at episode end
-            emissions_ok = False
+    def sample_step(conn):
+        nonlocal co2_total, fuel_total, emissions_ok
+        wait_samples.append(sum(conn.lane.getWaitingTime(lane) for lane in INCOMING_LANES))
+        queue_samples.append(sum(conn.lane.getLastStepHaltingNumber(lane) for lane in INCOMING_LANES))
+        if emissions_ok:
+            try:
+                co2_total += sum(conn.lane.getCO2Emission(lane) for lane in INCOMING_LANES)
+                fuel_total += sum(conn.lane.getFuelConsumption(lane) for lane in INCOMING_LANES)
+            except Exception:
+                emissions_ok = False
 
-    sim_time = info["sim_time"]
-    arrived = info.get("arrived", 0)
-    env.close()
+    env = TrafficSignalEnv(sumocfg, config=env_cfg, on_sim_step=sample_step)
+    try:
+        state, _ = env.reset(seed=seed)
+        while True:
+            action = agent.act(state, greedy=True)
+            state, _, terminated, truncated, info = env.step(action)
+            if terminated or truncated:
+                break
+        sim_time = info["sim_time"]
+        arrived = info["arrived"]
+    finally:
+        env.close()
 
     throughput = (arrived / sim_time * 3600.0) if sim_time > 0 else 0.0
     return {
@@ -170,6 +167,8 @@ def main() -> int:
                 print(f"[WARN] missing checkpoint {checkpoint}; skipping DQN.")
 
         for ctrl in per_ctrl:
+            if not per_ctrl[ctrl]["avg_wait"]:
+                continue
             agg[(scenario, ctrl)] = {
                 m: aggregate(per_ctrl[ctrl][m]) for m in per_ctrl[ctrl]
             }
@@ -194,6 +193,9 @@ def main() -> int:
               f"{'throughput/hr':>16s}")
         static_wait = agg[(scenario, 'static')]['avg_wait'][0]
         for ctrl in ("static", "actuated", "dqn"):
+            if (scenario, ctrl) not in agg:
+                print(f"  {ctrl:10s} no evaluation runs")
+                continue
             wm, ws = agg[(scenario, ctrl)]["avg_wait"]
             qm, qs = agg[(scenario, ctrl)]["avg_queue"]
             tm, ts = agg[(scenario, ctrl)]["throughput_per_hour"]
@@ -224,9 +226,14 @@ def _plot_metric(agg, scenarios, metric, ylabel, out_path) -> None:
 
     fig, ax = plt.subplots(figsize=(8, 5))
     for i, ctrl in enumerate(controllers):
-        means = [agg[(s, ctrl)][metric][0] for s in scenarios]
-        stds = [agg[(s, ctrl)][metric][1] for s in scenarios]
-        ax.bar(x + (i - 1) * width, means, width, yerr=stds, capsize=4,
+        available = [(idx, agg[(s, ctrl)][metric]) for idx, s in enumerate(scenarios)
+                     if (s, ctrl) in agg]
+        if not available:
+            continue
+        positions = [idx + (i - 1) * width for idx, _ in available]
+        means = [values[0] for _, values in available]
+        stds = [values[1] for _, values in available]
+        ax.bar(positions, means, width, yerr=stds, capsize=4,
                label=ctrl, color=colors[ctrl])
     ax.set_xticks(x)
     ax.set_xticklabels(scenarios)
