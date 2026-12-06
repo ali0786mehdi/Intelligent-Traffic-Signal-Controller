@@ -95,7 +95,9 @@ def main() -> int:
     random.seed(seed)
     np.random.seed(seed)
 
-    num_episodes = args.episodes or cfg["training"]["num_episodes"]
+    num_episodes = cfg["training"]["num_episodes"] if args.episodes is None else args.episodes
+    if num_episodes < 1:
+        parser.error("episodes must be positive")
 
     env = build_env(cfg, args.scenario, pcu_weighting=args.pcu_weighting)
     agent = build_agent(cfg, seed)
@@ -162,14 +164,13 @@ def main() -> int:
                   f"avg_wait={avg_wait:7.1f} | avg_q={avg_queue:5.2f} | "
                   f"eps={agent.epsilon:.3f} | loss={avg_loss:.4f} | steps={ep_steps}")
 
-            if ep % 10 == 0:
+            if ep % 10 == 0 or ep == num_episodes:
                 agent.save(ckpt_path)
+                with open(curve_path, "w", newline="") as fh:
+                    writer = csv.DictWriter(fh, fieldnames=fields)
+                    writer.writeheader()
+                    writer.writerows(curve_rows)
     finally:
-        agent.save(ckpt_path)
-        with open(curve_path, "w", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fields)
-            writer.writeheader()
-            writer.writerows(curve_rows)
         env.close()
 
     print(f"[train] done in {time.time() - t0:.1f}s")

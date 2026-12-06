@@ -109,11 +109,12 @@ class TrafficSignalEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, sumocfg_path: str, config: Optional[dict] = None) -> None:
+    def __init__(self, sumocfg_path: str, config: Optional[dict] = None, *, on_sim_step=None) -> None:
         super().__init__()
         if not os.path.exists(sumocfg_path):
             raise FileNotFoundError(f"Missing SUMO config: {sumocfg_path}")
         self.sumocfg_path = sumocfg_path
+        self.on_sim_step = on_sim_step
 
         cfg = config or {}
         self.min_green = int(cfg.get("min_green", 10))
@@ -246,7 +247,11 @@ class TrafficSignalEnv(gym.Env):
     # ------------------------------------------------------------------ #
     def _advance(self, conn, n_steps: int) -> None:
         for _ in range(int(n_steps)):
+            if self._sim_time >= self.max_sim_time or conn.simulation.getMinExpectedNumber() <= 0:
+                break
             conn.simulationStep()
+            if self.on_sim_step is not None:
+                self.on_sim_step(conn)
             self._arrived += conn.simulation.getArrivedNumber()
             self._sim_time = conn.simulation.getTime()
 

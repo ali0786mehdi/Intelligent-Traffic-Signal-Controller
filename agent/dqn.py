@@ -17,7 +17,9 @@ grading.
 
 from __future__ import annotations
 
+import os
 import random
+import tempfile
 from collections import deque
 from typing import Deque, List, Tuple
 
@@ -211,16 +213,21 @@ class DQNAgent:
 
     # ------------------------------------------------------------------ #
     def save(self, path: str) -> None:
-        torch.save(
-            {
+        directory = os.path.dirname(os.path.abspath(path))
+        with tempfile.NamedTemporaryFile(dir=directory, suffix=".pt", delete=False) as tmp:
+            temporary_path = tmp.name
+        try:
+            torch.save({
                 "online": self.online.state_dict(),
                 "target": self.target.state_dict(),
                 "optimizer": self.optimizer.state_dict(),
                 "epsilon": self.epsilon,
                 "learn_step": self.learn_step,
-            },
-            path,
-        )
+            }, temporary_path)
+            os.replace(temporary_path, path)
+        finally:
+            if os.path.exists(temporary_path):
+                os.unlink(temporary_path)
 
     def load(self, path: str) -> None:
         ckpt = torch.load(path, map_location=self.device)
