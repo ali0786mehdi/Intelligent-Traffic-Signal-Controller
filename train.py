@@ -130,7 +130,7 @@ def main() -> int:
                 action = agent.act(state)
                 next_state, reward, terminated, truncated, info = env.step(action)
                 done = terminated or truncated
-                agent.remember(state, action, reward, next_state, float(done))
+                agent.remember(state, action, reward, next_state, float(terminated))
                 loss = agent.replay_update()
                 if loss is not None:
                     losses.append(loss)

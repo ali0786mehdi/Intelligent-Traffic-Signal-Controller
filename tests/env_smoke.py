@@ -30,8 +30,8 @@ def main() -> int:
             sw = info["switched"]
             print(f"  t={t:2d} action={action} reward={r:+.2f} "
                   f"queue={q:3d} wait={w:6.0f} switched={sw}")
-        if trunc:
-            print(f"  truncated at t={t}")
+        if term or trunc:
+            print(f"  episode ended at t={t}: terminated={term}, truncated={trunc}")
             break
 
     env.close()

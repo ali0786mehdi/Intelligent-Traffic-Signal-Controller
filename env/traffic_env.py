@@ -141,7 +141,6 @@ class TrafficSignalEnv(gym.Env):
         self._label = "default"
         self._current_green = PHASE_NS_GREEN
         self._time_in_green = 0.0
-        self._prev_action = 0
         self._prev_wait = 0.0
         self._sim_time = 0.0
         self._arrived = 0
@@ -178,7 +177,6 @@ class TrafficSignalEnv(gym.Env):
 
         self._current_green = PHASE_NS_GREEN
         self._time_in_green = 0.0
-        self._prev_action = 0
         self._sim_time = 0.0
         self._arrived = 0
         self.reward_calc.reset()
@@ -192,23 +190,29 @@ class TrafficSignalEnv(gym.Env):
         target_green = ACTION_TO_GREEN[action]
 
         # ---- ACT: enforce min-green, insert yellow + all-red on axis change ---
+        previous_green = self._current_green
         switched = False
         if target_green != self._current_green and self._time_in_green >= self.min_green:
             yellow = PHASE_NS_YELLOW if self._current_green == PHASE_NS_GREEN else PHASE_EW_YELLOW
             all_red = PHASE_ALLRED_1 if self._current_green == PHASE_NS_GREEN else PHASE_ALLRED_2
-            conn.trafficlight.setPhase(TLS_ID, yellow)
-            self._advance(conn, self.yellow_time)
-            conn.trafficlight.setPhase(TLS_ID, all_red)
-            self._advance(conn, self.all_red_time)
-            conn.trafficlight.setPhase(TLS_ID, target_green)
-            self._current_green = target_green
-            self._time_in_green = 0.0
             switched = True
-        else:
-            self._time_in_green += self.decision_interval
+            self._time_in_green = 0.0
+            for phase, seconds in ((yellow, self.yellow_time), (all_red, self.all_red_time)):
+                conn.trafficlight.setPhase(TLS_ID, phase)
+                conn.trafficlight.setPhaseDuration(TLS_ID, seconds + 1)
+                self._advance(conn, seconds)
+                if self._sim_time >= self.max_sim_time or conn.simulation.getMinExpectedNumber() <= 0:
+                    break
+            else:
+                conn.trafficlight.setPhase(TLS_ID, target_green)
+                self._current_green = target_green
 
-        # ---- STEP the decision interval ----
-        self._advance(conn, self.decision_interval)
+        # Keep the static SUMO program from advancing independently of the agent.
+        if self._sim_time < self.max_sim_time and conn.simulation.getMinExpectedNumber() > 0:
+            conn.trafficlight.setPhaseDuration(TLS_ID, self.decision_interval + 1)
+            green_start = self._sim_time
+            self._advance(conn, self.decision_interval)
+            self._time_in_green += self._sim_time - green_start
 
         # ---- READ new state + reward ----
         # PCU-aware queues drive the reward's queue penalty (when pcu_weighting
@@ -218,17 +222,13 @@ class TrafficSignalEnv(gym.Env):
         raw_queues = [conn.lane.getLastStepHaltingNumber(l) for l in INCOMING_LANES]
         curr_wait = self._total_wait(conn)
         reward, components = self.reward_calc.compute(
-            self._prev_wait, curr_wait, self._prev_action, action, queues_for_reward,
+            self._prev_wait, curr_wait, previous_green, target_green if switched else previous_green, queues_for_reward,
         )
         self._prev_wait = curr_wait
-        self._prev_action = action
 
         state = self._get_state(conn)
-        terminated = False
-        truncated = (
-            self._sim_time >= self.max_sim_time
-            or conn.simulation.getMinExpectedNumber() <= 0
-        )
+        terminated = conn.simulation.getMinExpectedNumber() <= 0
+        truncated = self._sim_time >= self.max_sim_time and not terminated
         info = {
             "reward_components": components,
             "sim_time": self._sim_time,
