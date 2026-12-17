@@ -27,7 +27,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from agent.dqn import DQNAgent
-from baselines.metrics import run_baseline
+from baselines.metrics import INCOMING_LANES, run_baseline
 from env.traffic_env import TrafficSignalEnv, STATE_DIM
 
 SUMOCFG = "network/intersection_hetero.sumocfg"
@@ -46,25 +46,30 @@ def run_dqn(cfg: dict, checkpoint: str, pcu: bool, max_sim_time: float,
         "pcu_weighting": pcu,
         "reward": cfg["reward"],
     }
-    env = TrafficSignalEnv(SUMOCFG, config=env_cfg)
     agent = DQNAgent(state_dim=STATE_DIM, action_dim=2,
                      hidden_sizes=tuple(cfg["agent"]["hidden_sizes"]), seed=seed)
     agent.load(checkpoint)
     agent.epsilon = 0.0
 
-    state, _ = env.reset(seed=seed)
     waits, queues = [], []
-    done = False
-    info = {}
-    while not done:
-        action = agent.act(state, greedy=True)
-        state, _, terminated, truncated, info = env.step(action)
-        done = terminated or truncated
-        waits.append(info["total_wait"])
-        queues.append(info["total_queue"])
-    sim_time = info["sim_time"]
-    arrived = info.get("arrived", 0)
-    env.close()
+
+    def sample_step(conn):
+        # Decisions can span several simulation steps, including clearance.
+        waits.append(sum(conn.lane.getWaitingTime(lane) for lane in INCOMING_LANES))
+        queues.append(sum(conn.lane.getLastStepHaltingNumber(lane) for lane in INCOMING_LANES))
+
+    env = TrafficSignalEnv(SUMOCFG, config=env_cfg, on_sim_step=sample_step)
+    try:
+        state, _ = env.reset(seed=seed)
+        while True:
+            action = agent.act(state, greedy=True)
+            state, _, terminated, truncated, info = env.step(action)
+            if terminated or truncated:
+                break
+        sim_time = info["sim_time"]
+        arrived = info["arrived"]
+    finally:
+        env.close()
     return {
         "avg_wait": round(float(np.mean(waits)) if waits else 0.0, 3),
         "avg_queue": round(float(np.mean(queues)) if queues else 0.0, 3),

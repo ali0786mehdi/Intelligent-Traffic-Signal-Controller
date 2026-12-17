@@ -7,9 +7,7 @@
 
 Fixed-time traffic signals waste green time on empty approaches and cannot
 adapt to demand surges. This project builds a **reinforcement-learning signal
-controller** for a single 4-way intersection and shows it outperforms both a
-fixed-time and a demand-actuated baseline, using realistic microscopic traffic
-simulation.
+controller** for a single 4-way intersection and compares it with fixed-time and demand-actuated baselines in SUMO.
 
 The project is structured as three linked sub-systems:
 1. **Environment** — a SUMO microscopic simulation controlled from Python via TraCI.
@@ -81,7 +79,9 @@ debugging which term drives behaviour.
 
 ## 4. Results
 
-All evaluation numbers are **mean ± std across 3 seeds**, 1200 s episodes,
+**Historical results.** The raw CSVs are generated locally and are absent from this checkout. The tables predate changes to sampling. Re-run the matching evaluation before quoting a comparison, especially the emissions estimates and mixed-fleet results. Waiting time here is a time average of summed incoming-lane waits, not a per-vehicle trip delay.
+
+The recorded evaluation numbers are **mean ± std across 3 seeds**, 1200 s episodes,
 DQN evaluated greedily (ε = 0). Source: `results/logs/evaluation_results.csv`.
 
 ### 4.1 Homogeneous scenarios — average waiting time (s)
@@ -105,9 +105,7 @@ not vehicles served.
 | asymmetric | 23.3M | 17.8M | **2.6M** |
 | surge | 12.6M | 9.5M | **1.5M** |
 
-The D3QN produces roughly **an order of magnitude less CO₂** than the baselines
-(less idling/stop-go), a strong secondary benefit. (Emissions are SUMO
-model estimates via TraCI; treat as indicative.)
+These are simulated emissions. Confirm equal sampling intervals and run duration before interpreting the difference as a reduction in emissions.
 
 ### 4.3 Training
 
@@ -128,14 +126,9 @@ and the reward's queue-penalty term. Source: `results/logs/hetero_ablation_resul
 | DQN (no-PCU) | 29.38 ± 4.85 | −47.6% |
 | **DQN (PCU-weighted)** | **22.36 ± 1.95** | **−60.1%** |
 
-**PCU-weighting improves the DQN by 23.9%** over the identical un-weighted
-policy (22.4 s vs 29.4 s) *and* lowers variance (±1.95 vs ±4.85) — the agent
-learns that a bus queue matters more than a motorcycle queue.
+The recorded PCU-weighted run had a lower waiting total than the unweighted run. The actuated baseline had the lowest recorded value. The agent was sampled at decision boundaries, while the baselines were sampled every simulation step. The corrected evaluator uses per-step sampling for both. A new run is needed to establish the ranking.
 
-**Honest note on the process:** an initial short run (60 episodes, PCU in state
-only) showed PCU performing *worse*. A fair re-test — PCU also in the reward,
-150 episodes, ε-decay retuned for the harder scenario — reversed this to the
-clear positive above. Both outcomes are recorded rather than cherry-picked.
+An earlier 60-episode trial used PCU only in the state and gave a different ordering. The later run changed the training budget, exploration schedule and reward together, so it cannot isolate which change mattered.
 
 ---
 
@@ -147,9 +140,7 @@ clear positive above. Both outcomes are recorded rather than cherry-picked.
 - **Training budget.** Results use 600–1200 s episodes and 60–150 training
   episodes for turnaround; numbers are consistent across seeds but a
   publication-grade run (3600 s, 300 episodes, 5 seeds) would tighten them.
-- **Hetero scenario:** the PCU-weighted D3QN beats the un-weighted one but not
-  yet the strong actuated baseline at this budget — closing that gap (longer
-  training, richer state) is future work.
+- **Mixed fleet.** Repeat the comparison at equal sampling intervals across multiple training seeds.
 - **Future scope:** protected left-turn phases, multi-intersection scaling,
   single generalist policy across all demand distributions.
 

@@ -35,7 +35,7 @@ verify:
 	$(RUN) python3 verify_sumo.py
 
 test:
-	$(RUN) python3 -m pytest tests/test_reward.py tests/test_agent.py -v
+	$(RUN) python3 -m pytest tests/test_reward.py tests/test_agent.py tests/test_hetero_sampling.py -v
 
 baselines:
 	$(RUN) python3 -m baselines.run_baselines --max-sim-time $(EVAL_SIMTIME) --seeds $(SEEDS)
